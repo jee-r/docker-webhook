@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "semanticCommits": "enabled",
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "ARG <NAME>_VERSION in the Dockerfile, under a '# renovate:' comment",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["#\\s*renovate:\\s*datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( versioning=(?<versioning>\\S+))?\\s+ARG \\w+_VERSION=\"(?<currentValue>[^\"]+)\""]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Base images (golang, alpine): GitHub native auto-merge merges the PR as soon as Build_Test passes, and the merge triggers Deploy",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
+      "groupName": "base images",
+      "semanticCommitType": "fix",
+      "semanticCommitScope": "deps",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "A new webhook release changes the image tags: review it by hand",
+      "matchPackageNames": ["adnanh/webhook"],
+      "semanticCommitType": "feat",
+      "semanticCommitScope": "webhook",
+      "automerge": false
+    },
+    {
+      "description": "GitHub Actions: auto-merge minor and patch only. Majors get a PR to review: the actions of deploy.yaml never run in the PR check",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "github actions",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    }
+  ]
+}

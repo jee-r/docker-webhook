@@ -1,0 +1,19 @@
+# Hook used by test.sh. Read with -template: the secret comes from the
+# environment of the container.
+- id: test
+  execute-command: /bin/sh
+  pass-arguments-to-command:
+    - source: string
+      name: -c
+    - source: string
+      name: 'echo "ran $0 as $(id -u)"'
+    - source: payload
+      name: value
+  include-command-output-in-response: true
+  trigger-rule:
+    match:
+      type: value
+      value: '{{ getenv "TEST_SECRET" }}'
+      parameter:
+        source: header
+        name: X-Secret

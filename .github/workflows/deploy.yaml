@@ -1,0 +1,95 @@
+name: Deploy
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+# Base image and webhook updates arrive through Renovate PRs merged into main.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+
+# Same list as in build_test.yaml: every published platform is tested first.
+env:
+  PLATFORMS: linux/amd64 linux/arm64 linux/arm/v7
+
+jobs:
+  build:
+    name: Build, test and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set image variables
+        run: |
+          echo "IMAGE_NAME=$(echo '${{ github.repository }}' | sed 's|^jee-r/docker-||')" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-8)" >> "$GITHUB_ENV"
+          version="$(grep -oP 'ARG WEBHOOK_VERSION="\K[^"]+' Dockerfile)"
+          echo "WEBHOOK_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "WEBHOOK_MINOR=$(echo "${version}" | cut -d. -f1-2)" >> "$GITHUB_ENV"
+          echo "WEBHOOK_MAJOR=$(echo "${version}" | cut -d. -f1)" >> "$GITHUB_ENV"
+          echo "PUSH_PLATFORMS=$(echo ${PLATFORMS} | tr ' ' ',')" >> "$GITHUB_ENV"
+
+      # Runs the arm images of the tests (Go itself cross-compiles).
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and test each platform
+        run: |
+          for platform in ${PLATFORMS}; do
+            tag="webhook:test-${platform//\//-}"
+            echo "::group::${platform}"
+            docker buildx build --platform "${platform}" --load -t "${tag}" .
+            PLATFORM="${platform}" sh .github/tests/test.sh "${tag}" "${WEBHOOK_VERSION}"
+            echo "::endgroup::"
+          done
+
+      - name: Login into DockerHub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Login into GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compose the image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ env.WEBHOOK_VERSION }}
+            type=raw,value=${{ env.WEBHOOK_MINOR }}
+            type=raw,value=${{ env.WEBHOOK_MAJOR }}
+            type=raw,value=${{ env.SHORT_SHA }}
+            type=raw,value=latest
+
+      # Reuses the builder's layer cache from the test builds above.
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.PUSH_PLATFORMS }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}

@@ -1,0 +1,53 @@
+name: Build_Test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  # No paths-ignore on pull requests: "Build and test" is a required check
+  # on main, a PR that would skip it could never be merged.
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - '*'
+      - '!main'
+    paths-ignore:
+      - '**.md'
+
+# Same list as in deploy.yaml: every published platform is tested.
+env:
+  PLATFORMS: linux/amd64 linux/arm64 linux/arm/v7
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Read the webhook version from the Dockerfile
+        run: echo "WEBHOOK_VERSION=$(grep -oP 'ARG WEBHOOK_VERSION="\K[^"]+' Dockerfile)" >> "$GITHUB_ENV"
+
+      # Runs the arm images of the tests (Go itself cross-compiles).
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and test each platform
+        run: |
+          for platform in ${PLATFORMS}; do
+            tag="webhook:test-${platform//\//-}"
+            echo "::group::${platform}"
+            docker buildx build --platform "${platform}" --load -t "${tag}" .
+            PLATFORM="${platform}" sh .github/tests/test.sh "${tag}" "${WEBHOOK_VERSION}"
+            echo "::endgroup::"
+          done
